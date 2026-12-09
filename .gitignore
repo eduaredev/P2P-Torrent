@@ -1,1 +1,5 @@
-"out/`n*.class`n*.manifest`ndescargado_*" | Out-File -Encoding utf8 .gitignore
+out/
+*.class
+*.manifest
+descargado_*
+descargas/
