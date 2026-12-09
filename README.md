@@ -24,6 +24,50 @@ El proyecto usa sockets TCP, UDP unicast, UDP multicast, SSL/TLS y una base de d
 - Guardar usuarios, archivos y peers en la base de datos.
 - Panel de administración para ver peers y archivos.
  
+## Uso actual
+
+Compilar con `scripts\build.bat` (o `scripts/build.sh`). Cada peer comparte una carpeta y se
+anuncia por multicast:
+
+```
+java -cp out peer.PeerNode <carpetaCompartida> <puertoTCP> [tamañoBloque]
+Por ejemplo:
+  Nodo Peer en la carpeta peerA en el puerto 6001:
+    java -cp out peer.PeerNode peerA 6001
+```
+
+Comandos de la consola: `archivos`, `peers`, `mios`, `descargar <n|fileId>`, `anunciar`, `salir`.
+Lo descargado se guarda en la carpeta compartida y se vuelve a anunciar, así el peer pasa a ser fuente.
+
+### Descubrimiento por multicast
+
+- Grupo `239.255.42.99:4446`, TTL 1 (solo LAN). Se cambia con `-Dp2p.mcast.group`, `-Dp2p.mcast.port`,
+  `-Dp2p.mcast.ttl` y `-Dp2p.mcast.iface=<nombre o IP>` (útil si hay adaptadores virtuales o VPN).
+- Mensajes de texto UTF-8 (`discovery.Announcement`):
+  - `HELLO` al arrancar; los demás contestan en seguida con su `ANNOUNCE`.
+  - `ANNOUNCE` cada 10 s con `peerId`, `tcpPort`, `round` y una línea `f=fileId;tamaño;bloques;nombre`
+    por archivo. Si no caben en ~1024 bytes se reparten en varios datagramas con el mismo `round`.
+  - `BYE` al salir.
+- La IP del peer se toma del datagrama recibido, no de lo que el peer dice de sí mismo.
+- `discovery.PeerDirectory` guarda qué peers tienen cada `fileId` y quita los que pasan 30 s sin anunciarse.
+  Puede usarse en modo solo escucha (`MulticastService.passive`) desde el tracker.
+
+### Descarga paralela
+
+`peer.ParallelDownloader` abre una conexion por cada peer que tiene el archivo:
+
+- Un coordinador lleva los bloques estan pendientes, en vuelo o terminados.
+- Cada worker pide su `HAVE`, toma el bloque pendiente mas raro que ese peer tenga (rarest-first),
+  lo verifica con SHA-256 y lo escribe en su posicion. Los peers rapidos acaban bajando mas bloques.
+- Un bloque daniado o un peer caido devuelven el bloque a la cola para otro peer. Un peer con 3 bloques dañados queda vetado.
+- Se descarga a `<nombre>.downloading'` y se renombra al terminar.
+
+Sin multicast, con los peers a mano:
+`java -cp out peer.PeerClient <fileId> host1:puerto host2:puerto [-o carpeta]`
+
+Modos de prueba del servidor: `-Dcorrupt=0.3` (daña ~30 % de los bloques) y `-Ddelay=50`
+(espera 50 ms por bloque, para ver el reparto entre peers).
+
 ## Integrantes
  
 - José Manuel Camacho Castelán

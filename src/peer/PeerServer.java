@@ -1,9 +1,7 @@
 package peer;
 
 import common.FileChunker;
-import common.Manifest;
 import common.Protocol;
-
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.DataInputStream;
@@ -12,48 +10,69 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.Socket;
-import java.net.SocketException;
 import java.net.SocketTimeoutException;
-import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.BitSet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 
+// Sirve por TCP los bloques de todos los archivos de una SharedLibrary
 public class PeerServer {
 
     private static final int MAX_CLIENTS = 8;
     private static final int CLIENT_TIMEOUT_MS = 30_000;
     private static final double CORRUPT_RATE = Double.parseDouble(System.getProperty("corrupt", "0"));
+    // @Eduardo, si quieres debuggear, puedes meterle el delay
+    private static final long DELAY_MS = Long.getLong("delay", 0);
 
-    private final Path file;
-    private final Manifest manifest;
+    private final SharedLibrary library;
     private final int port;
     private final ExecutorService pool = Executors.newFixedThreadPool(MAX_CLIENTS);
     private volatile boolean running = true;
     private ServerSocket serverSocket;
 
-    public PeerServer(Path file, Manifest manifest, int port) {
-        this.file = file;
-        this.manifest = manifest;
+    public PeerServer(SharedLibrary library, int port) {
+        this.library = library;
         this.port = port;
     }
 
-    public void start() throws IOException {
+    // Abre un puerto
+    // esto esta separado de serve() para detectar "puerto ocupado" antes de anunciarse
+    public void bind() throws IOException {
         serverSocket = new ServerSocket(port);
-        log("Escuchando en el puerto " + port + " | " + manifest);
+        log("Escuchando en el puerto " + port + " | " + library.entries().size()
+                + " archivo(s) en " + library.folder());
         if (CORRUPT_RATE > 0)
             log("MODO PRUEBA: se dañarán bloques con probabilidad " + CORRUPT_RATE);
+        if (DELAY_MS > 0)
+            log("MODO PRUEBA: cada bloque se retrasa " + DELAY_MS + " ms");
+    }
+
+    private static void sleepQuietly(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    // Acepta clientes hasta que se llame a stop()
+    public void serve() {
         while (running) {
             try {
                 Socket client = serverSocket.accept();
                 pool.submit(() -> handleClient(client));
-            } catch (SocketException e) {
-                if (running)
-                    log("Error en accept: " + e.getMessage());
+            } catch (IOException e) {
+                if (running) log("Error en accept: " + e.getMessage());
             }
         }
+    }
+
+    public void start() throws IOException {
+        bind();
+        serve();
     }
 
     private void handleClient(Socket socket) {
@@ -69,13 +88,35 @@ public class PeerServer {
             while (open) {
                 byte type = in.readByte();
                 switch (type) {
-                    case Protocol.GET_MANIFEST -> Protocol.sendText(out, Protocol.MANIFEST, manifest.toText());
+                    case Protocol.GET_MANIFEST -> {
+                        String fileId = in.readUTF();
+                        SharedLibrary.Entry e = library.get(fileId);
+                        if (e == null) Protocol.sendText(out, Protocol.ERROR, "No comparto el archivo " + fileId);
+                        else Protocol.sendText(out, Protocol.MANIFEST, e.manifest().toText());
+                    }
+                    case Protocol.GET_HAVE -> {
+                        String fileId = in.readUTF();
+                        SharedLibrary.Entry e = library.get(fileId);
+                        if (e == null) {
+                            Protocol.sendText(out, Protocol.ERROR, "No comparto el archivo " + fileId);
+                        } else {
+                            int n = e.manifest().blockCount();
+                            BitSet all = new BitSet(n);
+                            all.set(0, n);
+                            Protocol.sendHave(out, fileId, n, all);
+                        }
+                    }
                     case Protocol.GET_BLOCK -> {
+                        String fileId = in.readUTF();
                         int index = in.readInt();
-                        if (index < 0 || index >= manifest.blockCount()) {
+                        SharedLibrary.Entry e = library.get(fileId);
+                        if (e == null) {
+                            Protocol.sendText(out, Protocol.ERROR, "No comparto el archivo " + fileId);
+                        } else if (index < 0 || index >= e.manifest().blockCount()) {
                             Protocol.sendText(out, Protocol.ERROR, "Bloque inexistente: " + index);
                         } else {
-                            byte[] data = FileChunker.readBlock(file, manifest, index);
+                            if (DELAY_MS > 0) sleepQuietly(DELAY_MS);
+                            byte[] data = FileChunker.readBlock(e.path(), e.manifest(), index);
                             if (data.length > 0 && ThreadLocalRandom.current().nextDouble() < CORRUPT_RATE) {
                                 data[0] ^= 0x01;
                                 log("Modo prueba: bloque " + index + " enviado dañado a " + who);
@@ -123,21 +164,20 @@ public class PeerServer {
         System.out.println("[SERVIDOR " + Thread.currentThread().getName() + "] " + msg);
     }
 
+    // Servidor sin descubrimiento, solo comparte la carpeta
     public static void main(String[] args) {
         if (args.length < 2) {
-            System.err.println("Uso: PeerServer <archivo> <puerto> [tamañoBloque]");
-            System.exit(1);
-        }
-        Path file = Path.of(args[0]);
-        if (!Files.isRegularFile(file)) {
-            System.err.println("No es un archivo válido: " + file);
+            System.err.println("Uso: PeerServer <carpetaCompartida> <puerto> [tamañoBloque]");
             System.exit(1);
         }
         try {
             int port = Integer.parseInt(args[1]);
             int blockSize = args.length > 2 ? Integer.parseInt(args[2]) : FileChunker.DEFAULT_BLOCK_SIZE;
-            Manifest manifest = FileChunker.createManifest(file, blockSize);
-            PeerServer server = new PeerServer(file, manifest, port);
+            SharedLibrary library = new SharedLibrary(Path.of(args[0]), blockSize);
+            library.scan();
+            for (SharedLibrary.Entry e : library.entries())
+                log("  " + e.manifest().fileId() + "  " + e.manifest().fileName());
+            PeerServer server = new PeerServer(library, port);
             Runtime.getRuntime().addShutdownHook(new Thread(server::stop));
             server.start();
         } catch (NumberFormatException e) {
