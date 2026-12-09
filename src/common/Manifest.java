@@ -1,8 +1,8 @@
 package common;
 
 import java.io.BufferedReader;
-import java.io.BufferedWriter;
 import java.io.IOException;
+import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -18,10 +18,8 @@ public final class Manifest {
     private final List<String> blockHashes;
 
     public Manifest(String fileName, long fileSize, int blockSize, List<String> blockHashes) {
-        if (blockSize <= 0)
-            throw new IllegalArgumentException("blockSize debe ser > 0");
-        if (fileSize < 0)
-            throw new IllegalArgumentException("fileSize no puede ser negativo");
+        if (blockSize <= 0) throw new IllegalArgumentException("blockSize debe ser > 0");
+        if (fileSize < 0) throw new IllegalArgumentException("fileSize no puede ser negativo");
         int expected = expectedBlockCount(fileSize, blockSize);
         if (blockHashes.size() != expected) {
             throw new IllegalArgumentException(
@@ -64,34 +62,28 @@ public final class Manifest {
         }
     }
 
-    public void save(Path path) throws IOException {
-        try (BufferedWriter w = Files.newBufferedWriter(path, StandardCharsets.UTF_8)) {
-            w.write("fileName=" + fileName);
-            w.newLine();
-            w.write("fileSize=" + fileSize);
-            w.newLine();
-            w.write("blockSize=" + blockSize);
-            w.newLine();
-            for (int i = 0; i < blockHashes.size(); i++) {
-                w.write("block." + i + "=" + blockHashes.get(i));
-                w.newLine();
-            }
+    public String toText() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("fileName=").append(fileName).append('\n');
+        sb.append("fileSize=").append(fileSize).append('\n');
+        sb.append("blockSize=").append(blockSize).append('\n');
+        for (int i = 0; i < blockHashes.size(); i++) {
+            sb.append("block.").append(i).append('=').append(blockHashes.get(i)).append('\n');
         }
+        return sb.toString();
     }
 
-    public static Manifest load(Path path) throws IOException {
+    public static Manifest fromText(String text) throws IOException {
         String name = null;
         long size = -1;
         int bsize = -1;
         List<String> hashes = new ArrayList<>();
-        try (BufferedReader r = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
+        try (BufferedReader r = new BufferedReader(new StringReader(text))) {
             String line;
             while ((line = r.readLine()) != null) {
-                if (line.isBlank())
-                    continue;
+                if (line.isBlank()) continue;
                 int eq = line.indexOf('=');
-                if (eq < 0)
-                    throw new IOException("Línea inválida en manifiesto: " + line);
+                if (eq < 0) throw new IOException("Línea inválida en manifiesto: " + line);
                 String key = line.substring(0, eq);
                 String value = line.substring(eq + 1);
                 switch (key) {
@@ -99,10 +91,8 @@ public final class Manifest {
                     case "fileSize" -> size = Long.parseLong(value);
                     case "blockSize" -> bsize = Integer.parseInt(value);
                     default -> {
-                        if (key.startsWith("block."))
-                            hashes.add(value);
-                        else
-                            throw new IOException("Clave desconocida: " + key);
+                        if (key.startsWith("block.")) hashes.add(value);
+                        else throw new IOException("Clave desconocida: " + key);
                     }
                 }
             }
@@ -110,26 +100,27 @@ public final class Manifest {
             throw new IOException("Manifiesto corrupto: " + e.getMessage(), e);
         }
         if (name == null || size < 0 || bsize <= 0) {
-            throw new IOException("Manifiesto incompleto: " + path);
+            throw new IOException("Manifiesto incompleto");
         }
-        return new Manifest(name, size, bsize, hashes);
+        try {
+            return new Manifest(name, size, bsize, hashes);
+        } catch (IllegalArgumentException e) {
+            throw new IOException("Manifiesto inválido: " + e.getMessage(), e);
+        }
     }
 
-    public String fileId() {
-        return fileId;
+    public void save(Path path) throws IOException {
+        Files.writeString(path, toText(), StandardCharsets.UTF_8);
     }
 
-    public String fileName() {
-        return fileName;
+    public static Manifest load(Path path) throws IOException {
+        return fromText(Files.readString(path, StandardCharsets.UTF_8));
     }
 
-    public long fileSize() {
-        return fileSize;
-    }
-
-    public int blockSize() {
-        return blockSize;
-    }
+    public String fileId()   { return fileId; }
+    public String fileName() { return fileName; }
+    public long fileSize()   { return fileSize; }
+    public int blockSize()   { return blockSize; }
 
     @Override
     public String toString() {
