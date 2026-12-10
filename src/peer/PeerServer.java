@@ -13,15 +13,17 @@ import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.file.Path;
 import java.util.BitSet;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 // Sirve por TCP los bloques de todos los archivos de una SharedLibrary
 public class PeerServer {
 
-    private static final int MAX_CLIENTS = 8;
+    private static final int CORE_CLIENTS = 8;
+    private static final int MAX_CLIENTS = 32;
     private static final int CLIENT_TIMEOUT_MS = 30_000;
     private static final double CORRUPT_RATE = Double.parseDouble(System.getProperty("corrupt", "0"));
     // @Eduardo, si quieres debuggear, puedes meterle el delay
@@ -29,7 +31,8 @@ public class PeerServer {
 
     private final SharedLibrary library;
     private final int port;
-    private final ExecutorService pool = Executors.newFixedThreadPool(MAX_CLIENTS);
+    private final ThreadPoolExecutor pool = new ThreadPoolExecutor(CORE_CLIENTS, MAX_CLIENTS,
+            60, TimeUnit.SECONDS, new SynchronousQueue<>());
     private volatile boolean running = true;
     private ServerSocket serverSocket;
 
@@ -63,7 +66,11 @@ public class PeerServer {
         while (running) {
             try {
                 Socket client = serverSocket.accept();
-                pool.submit(() -> handleClient(client));
+                try {
+                    pool.execute(() -> handleClient(client));
+                } catch (RejectedExecutionException e) {
+                    rejectBusy(client);
+                }
             } catch (IOException e) {
                 if (running) log("Error en accept: " + e.getMessage());
             }
@@ -73,6 +80,15 @@ public class PeerServer {
     public void start() throws IOException {
         bind();
         serve();
+    }
+
+    private void rejectBusy(Socket client) {
+        try (client;
+                DataOutputStream out = new DataOutputStream(new BufferedOutputStream(client.getOutputStream()))) {
+            Protocol.sendText(out, Protocol.ERROR, "Peer ocupado (" + MAX_CLIENTS + " conexiones), intenta con otro");
+        } catch (IOException ignored) {
+        }
+        log("Conexión rechazada por estar lleno: " + client.getRemoteSocketAddress());
     }
 
     private void handleClient(Socket socket) {
@@ -167,13 +183,12 @@ public class PeerServer {
     // Servidor sin descubrimiento, solo comparte la carpeta
     public static void main(String[] args) {
         if (args.length < 2) {
-            System.err.println("Uso: PeerServer <carpetaCompartida> <puerto> [tamañoBloque]");
+            System.err.println("Uso: PeerServer <carpetaCompartida> <puerto>");
             System.exit(1);
         }
         try {
             int port = Integer.parseInt(args[1]);
-            int blockSize = args.length > 2 ? Integer.parseInt(args[2]) : FileChunker.DEFAULT_BLOCK_SIZE;
-            SharedLibrary library = new SharedLibrary(Path.of(args[0]), blockSize);
+            SharedLibrary library = new SharedLibrary(Path.of(args[0]), FileChunker.DEFAULT_BLOCK_SIZE);
             library.scan();
             for (SharedLibrary.Entry e : library.entries())
                 log("  " + e.manifest().fileId() + "  " + e.manifest().fileName());
@@ -181,7 +196,7 @@ public class PeerServer {
             Runtime.getRuntime().addShutdownHook(new Thread(server::stop));
             server.start();
         } catch (NumberFormatException e) {
-            System.err.println("Puerto o tamaño de bloque inválido");
+            System.err.println("Puerto inválido: " + args[1]);
             System.exit(1);
         } catch (IOException e) {
             System.err.println("No se pudo iniciar el servidor: " + e.getMessage());

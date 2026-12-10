@@ -30,7 +30,7 @@ Compilar con `scripts\build.bat` (o `scripts/build.sh`). Cada peer comparte una 
 anuncia por multicast:
 
 ```
-java -cp out peer.PeerNode <carpetaCompartida> <puertoTCP> [tamañoBloque]
+java -cp out peer.PeerNode <carpetaCompartida> <puertoTCP>
 Por ejemplo:
   Nodo Peer en la carpeta peerA en el puerto 6001:
     java -cp out peer.PeerNode peerA 6001
@@ -96,6 +96,11 @@ Al abrir se elige la carpeta compartida, el puerto y, si se quiere, la IP del tr
 cuatro secciones: Explorar la red (archivos de los demas peers y boton Descargar), Mis archivos,
 Peers conectados y Actividad (el detalle tecnico). Para probar varios peers en la misma PC basta con
 abrir la aplicacion varias veces: cada una propone su propio puerto y su propia carpeta en `compartidos/`.
+La ventana recuerda la carpeta, el puerto y el tracker en `config/peer.properties` (no se sube al repositorio).
+
+Si una descarga se interrumpe, el archivo parcial (`.downloading`) se conserva y al volver a descargar solo se
+piden los bloques que faltan. Si ya existe un archivo con el mismo nombre, el nuevo se guarda como `nombre (1).ext`.
+Todos los peers usan bloques de 256 KB para que un mismo archivo tenga el mismo `fileId` en toda la red.
 
 ## Integrantes
  

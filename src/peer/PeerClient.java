@@ -3,7 +3,6 @@ package peer;
 import common.Sha256;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -35,7 +34,7 @@ public class PeerClient {
             }
             Path result = new ParallelDownloader(fileId, sources, dir).download();
             System.out.println("[CLIENTE] Descarga completa: " + result.toAbsolutePath());
-            System.out.println("[CLIENTE] SHA-256 del archivo: " + Sha256.hex(Files.readAllBytes(result)));
+            System.out.println("[CLIENTE] SHA-256 del archivo: " + Sha256.hexOfFile(result));
         } catch (IllegalArgumentException e) {
             System.err.println("[ERROR] " + e.getMessage());
             System.exit(1);

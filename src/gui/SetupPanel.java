@@ -24,13 +24,20 @@ import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GridBagLayout;
 import java.io.IOException;
+import java.io.Reader;
+import java.io.Writer;
 import java.net.BindException;
 import java.net.ServerSocket;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Properties;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
 
 public class SetupPanel extends JPanel {
+
+    private static final Path SETTINGS = Path.of("config", "peer.properties");
 
     private final JTextField folderField = new JTextField();
     private final JSpinner portSpinner;
@@ -45,7 +52,10 @@ public class SetupPanel extends JPanel {
         this.onStarted = onStarted;
         setBackground(Theme.BG);
 
-        int port = firstFreePort(6001);
+        Properties saved = loadSettings();
+        int savedPort = parsePort(saved.getProperty("puerto"));
+        boolean useSaved = savedPort > 0 && isFree(savedPort) && saved.getProperty("carpeta") != null;
+        int port = useSaved ? savedPort : firstFreePort(6001);
         portSpinner = new JSpinner(new SpinnerNumberModel(port, 1024, 65535, 1));
         portSpinner.setEditor(new JSpinner.NumberEditor(portSpinner, "#"));
         portSpinner.setBorder(Theme.fieldBorder());
@@ -58,7 +68,9 @@ public class SetupPanel extends JPanel {
         folderField.setEditable(false);
         folderField.setBackground(Color.WHITE);
         Theme.styleField(folderField);
-        folderField.setText(defaultFolder(port).toString());
+        folderField.setText(useSaved ? saved.getProperty("carpeta") : defaultFolder(port).toString());
+        folderChosenByUser = useSaved;
+        trackerField.setText(saved.getProperty("tracker", ""));
 
         error.setForeground(Theme.DANGER);
         error.setFont(Theme.font(Font.BOLD, 12));
@@ -198,7 +210,9 @@ public class SetupPanel extends JPanel {
             @Override
             protected void done() {
                 try {
-                    onStarted.accept(get());
+                    PeerNode node = get();
+                    saveSettings(folder, port, tracker);
+                    onStarted.accept(node);
                 } catch (ExecutionException e) {
                     Throwable cause = e.getCause();
                     if (cause instanceof BindException) {
@@ -217,16 +231,57 @@ public class SetupPanel extends JPanel {
         }.execute();
     }
 
+    private static Properties loadSettings() {
+        Properties p = new Properties();
+        if (Files.isRegularFile(SETTINGS)) {
+            try (Reader r = Files.newBufferedReader(SETTINGS, StandardCharsets.UTF_8)) {
+                p.load(r);
+            } catch (IOException | IllegalArgumentException e) {
+                System.out.println("[APP] No se pudo leer " + SETTINGS + ": " + e.getMessage());
+            }
+        }
+        return p;
+    }
+
+    private static void saveSettings(Path folder, int port, String tracker) {
+        Properties p = new Properties();
+        p.setProperty("carpeta", folder.toAbsolutePath().toString());
+        p.setProperty("puerto", String.valueOf(port));
+        p.setProperty("tracker", tracker);
+        try {
+            Files.createDirectories(SETTINGS.getParent());
+            try (Writer w = Files.newBufferedWriter(SETTINGS, StandardCharsets.UTF_8)) {
+                p.store(w, null);
+            }
+        } catch (IOException e) {
+            System.out.println("[APP] No se pudo guardar " + SETTINGS + ": " + e.getMessage());
+        }
+    }
+
+    private static int parsePort(String value) {
+        try {
+            int p = Integer.parseInt(value == null ? "" : value.trim());
+            return p >= 1024 && p <= 65535 ? p : -1;
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    private static boolean isFree(int port) {
+        try (ServerSocket s = new ServerSocket(port)) {
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
     private static Path defaultFolder(int port) {
         return Path.of("compartidos", "peer-" + port).toAbsolutePath();
     }
 
     private static int firstFreePort(int from) {
         for (int p = from; p < from + 100; p++) {
-            try (ServerSocket s = new ServerSocket(p)) {
-                return p;
-            } catch (IOException ignored) {
-            }
+            if (isFree(p)) return p;
         }
         return from;
     }

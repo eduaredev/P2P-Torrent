@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.net.SocketTimeoutException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -15,6 +16,8 @@ Lado del peer del heartbeat: manda un datagrama UDP al tracker cada 10 s y escuc
 para avisar si el tracker deja de oírnos (por ejemplo, firewall o tracker apagado).
 */
 public final class HeartbeatSender implements AutoCloseable {
+
+    private static final int RECEIVE_TIMEOUT_MS = 1_000;
 
     private final String peerId;
     private final int tcpPort;
@@ -29,6 +32,8 @@ public final class HeartbeatSender implements AutoCloseable {
     private volatile boolean running;
     private volatile long lastAck;      // 0 = nunca
     private volatile boolean reachable; // último estado avisado
+    private final long startedAt = System.currentTimeMillis();
+    private boolean warnedNoAnswer; // solo lo usa el hilo "heartbeat"
 
     public HeartbeatSender(String trackerHost, int trackerPort, String peerId, int tcpPort) throws IOException {
         this.tracker = InetAddress.getByName(trackerHost);
@@ -36,6 +41,7 @@ public final class HeartbeatSender implements AutoCloseable {
         this.peerId = peerId;
         this.tcpPort = tcpPort;
         this.socket = new DatagramSocket(); // puerto local cualquiera; el tracker responde a este
+        this.socket.setSoTimeout(RECEIVE_TIMEOUT_MS);
     }
 
     /** Acepta "host" o "host:puerto". */
@@ -72,19 +78,24 @@ public final class HeartbeatSender implements AutoCloseable {
         }
     }
 
-    private final long startedAt = System.currentTimeMillis();
-    private boolean warnedNoAnswer; // solo lo usa el hilo "heartbeat"
-
     private void receiveAcks() {
         byte[] buf = new byte[Heartbeat.MAX_DATAGRAM];
+        DatagramPacket p = new DatagramPacket(buf, buf.length);
         while (running) {
-            DatagramPacket p = new DatagramPacket(buf, buf.length);
+            p.setLength(buf.length);
             try {
                 socket.receive(p);
+            } catch (SocketTimeoutException e) {
+                continue;
             } catch (IOException e) {
                 // En Windows, si el tracker está apagado llega un ICMP "puerto inalcanzable" y
                 // receive() lanza PortUnreachableException: no es grave, se sigue intentando.
                 if (!running) return;
+                try {
+                    Thread.sleep(200);
+                } catch (InterruptedException ie) {
+                    return;
+                }
                 continue;
             }
             try {

@@ -75,12 +75,17 @@ public final class ParallelDownloader {
         log("Manifiesto: " + manifest + " | " + sources.size() + " peer(s): " + sources);
 
         Files.createDirectories(downloadDir);
-        Path target = downloadDir.resolve(manifest.fileName());
-        Path temp = downloadDir.resolve(manifest.fileName() + TEMP_SUFFIX);
-        FileChunker.preallocate(temp, manifest.fileSize());
+        String name = safeFileName(manifest.fileName(), manifest.fileId());
+        Path temp = downloadDir.resolve(name + "." + manifest.fileId().substring(0, 8) + TEMP_SUFFIX);
 
         done = new BitSet(n);
         inFlight = new BitSet(n);
+        int resumed = resume(temp);
+        FileChunker.preallocate(temp, manifest.fileSize());
+        if (resumed > 0) {
+            log("Retomando descarga: " + resumed + " de " + n + " bloques ya estaban verificados");
+            progress.onProgress(resumed, n);
+        }
         try (FileChannel ch = FileChannel.open(temp, StandardOpenOption.WRITE)) {
             channel = ch;
             synchronized (lock) {
@@ -119,8 +124,45 @@ public final class ParallelDownloader {
             throw new IOException("Faltan " + missing + " de " + n
                     + " bloques: ningún peer disponible pudo entregarlos (se conserva " + temp.getFileName() + ")");
         }
+        Path target = uniqueTarget(downloadDir, name);
         moveIntoPlace(temp, target);
         return target;
+    }
+
+    private int resume(Path temp) {
+        try {
+            if (!Files.isRegularFile(temp) || Files.size(temp) != manifest.fileSize()) return 0;
+            int count = 0;
+            for (int i = 0; i < manifest.blockCount(); i++) {
+                if (FileChunker.verifyBlock(manifest, i, FileChunker.readBlock(temp, manifest, i))) {
+                    done.set(i);
+                    count++;
+                }
+            }
+            return count;
+        } catch (IOException e) {
+            log("No se pudo revisar la descarga anterior: " + e.getMessage());
+            done.clear();
+            return 0;
+        }
+    }
+
+    static String safeFileName(String name, String fileId) {
+        String base = name.replace('\\', '/');
+        base = base.substring(base.lastIndexOf('/') + 1);
+        base = base.replaceAll("[<>:\"|?*\\x00-\\x1F]", "_").strip();
+        while (base.endsWith(".")) base = base.substring(0, base.length() - 1);
+        if (base.isEmpty()) base = "archivo-" + fileId.substring(0, 8);
+        return base;
+    }
+
+    static Path uniqueTarget(Path dir, String name) {
+        int dot = name.lastIndexOf('.');
+        String stem = dot > 0 ? name.substring(0, dot) : name;
+        String ext = dot > 0 ? name.substring(dot) : "";
+        Path candidate = dir.resolve(name);
+        for (int i = 1; Files.exists(candidate); i++) candidate = dir.resolve(stem + " (" + i + ")" + ext);
+        return candidate;
     }
 
     // es una breve respuesta para obtener el manifiesto de los archivos para que 
@@ -264,10 +306,10 @@ public final class ParallelDownloader {
                     if (!FileChunker.verifyBlock(manifest, index, data)) {
                         blocksBad++;
                         giveBack(index, this, true);
-                        log("Bloque " + index + " DANIADO desde " + source + " (" + blocksBad + "/"
+                        log("Bloque " + index + " DAÑADO desde " + source + " (" + blocksBad + "/"
                                 + MAX_BAD_BLOCKS + "); vuelve a la cola");
                         if (blocksBad >= MAX_BAD_BLOCKS) {
-                            exitReason = "vetado por mandar " + blocksBad + " bloques daniados";
+                            exitReason = "vetado por mandar " + blocksBad + " bloques dañados";
                             log("Peer " + source + " " + exitReason);
                             break;
                         }
@@ -296,7 +338,7 @@ public final class ParallelDownloader {
         synchronized (lock) {
             log("Resumen (" + ms + " ms):");
             for (Worker w : workers) {
-                log(String.format("  %-21s %5d bloques OK, %d daniados, %s",
+                log(String.format("  %-21s %5d bloques OK, %d dañados, %s",
                         w.source, w.blocksOk, w.blocksBad, w.exitReason));
             }
         }
@@ -304,9 +346,9 @@ public final class ParallelDownloader {
 
     private static void moveIntoPlace(Path temp, Path target) throws IOException {
         try {
-            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE);
         } catch (AtomicMoveNotSupportedException e) {
-            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+            Files.move(temp, target);
         }
     }
 

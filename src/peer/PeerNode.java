@@ -308,21 +308,19 @@ public class PeerNode {
         // Evita que Java use IPv6 para el multicast en Windows (el grupo es IPv4).
         System.setProperty("java.net.preferIPv4Stack", "true");
         if (args.length < 2) {
-            System.err.println("Uso: PeerNode <carpetaCompartida> <puertoTCP> [tamañoBloque]");
+            System.err.println("Uso: PeerNode <carpetaCompartida> <puertoTCP>");
             System.exit(1);
         }
         int port;
-        int blockSize;
         try {
             port = Integer.parseInt(args[1]);
-            blockSize = args.length > 2 ? Integer.parseInt(args[2]) : FileChunker.DEFAULT_BLOCK_SIZE;
         } catch (NumberFormatException e) {
-            System.err.println("Puerto o tamaño de bloque inválido");
+            System.err.println("Puerto inválido: " + args[1]);
             System.exit(1);
             return;
         }
 
-        PeerNode node = new PeerNode(Path.of(args[0]), port, blockSize);
+        PeerNode node = new PeerNode(Path.of(args[0]), port, FileChunker.DEFAULT_BLOCK_SIZE);
         try {
             node.start();
         } catch (IOException e) {

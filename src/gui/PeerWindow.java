@@ -545,7 +545,7 @@ public class PeerWindow extends JPanel {
 
     private static Color logColor(String line) {
         String u = line.toUpperCase();
-        if (u.contains("BLOQUES OK, 0 DANIADOS")) return new Color(0x4ADE80);
+        if (u.contains("BLOQUES OK, 0 DAÑADOS") || u.contains("RETOMANDO")) return new Color(0x4ADE80);
         if (u.contains("ERROR") || u.contains("DANIADO") || u.contains("DAÑADO") || u.contains("VETADO")
                 || u.contains("SE CAYO") || u.contains("NO SE PUDO")) return new Color(0xF87171);
         if (u.contains("CAÍDO") || u.contains("SIN RESPUESTA") || u.contains("NO RESPONDE")

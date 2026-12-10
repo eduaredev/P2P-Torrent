@@ -9,6 +9,7 @@ import java.net.InetSocketAddress;
 import java.net.MulticastSocket;
 import java.net.NetworkInterface;
 import java.net.SocketException;
+import java.net.SocketTimeoutException;
 import java.net.StandardSocketOptions;
 import java.util.Collections;
 import java.util.List;
@@ -39,6 +40,7 @@ public final class MulticastService implements AutoCloseable {
     public static final long ANNOUNCE_INTERVAL_MS = 10_000;
     // Si no llega nada de un peer en este tiempo se considera desaparecido.
     public static final long PEER_TIMEOUT_MS = 3 * ANNOUNCE_INTERVAL_MS;
+    private static final int RECEIVE_TIMEOUT_MS = 1_000;
 
     public interface Listener {
         // Se llama desde el hilo receptor
@@ -91,6 +93,7 @@ public final class MulticastService implements AutoCloseable {
 
     public void start() throws IOException {
         socket = new MulticastSocket(port); // activa SO_REUSEADDR: varios peers en la misma maquina
+        socket.setSoTimeout(RECEIVE_TIMEOUT_MS);
         socket.setTimeToLive(ttl);
         socket.setOption(StandardSocketOptions.IP_MULTICAST_LOOP, true); // para probar en una sola PC
         if (iface != null) socket.setNetworkInterface(iface);
@@ -141,12 +144,21 @@ public final class MulticastService implements AutoCloseable {
     // ciclo completo de recepcion y envio
     private void receiveLoop() {
         byte[] buffer = new byte[65_507];
+        DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
         while (running) {
-            DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
+            packet.setLength(buffer.length);
             try {
                 socket.receive(packet);
+            } catch (SocketTimeoutException e) {
+                continue;
             } catch (IOException e) {
-                if (running) log("Error al recibir: " + e.getMessage());
+                if (!running) return;
+                log("Error al recibir: " + e.getMessage());
+                try {
+                    Thread.sleep(200);
+                } catch (InterruptedException ie) {
+                    return;
+                }
                 continue;
             }
             Announcement a;

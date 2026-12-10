@@ -38,7 +38,7 @@ public record Announcement(Type type, String peerId, int tcpPort, long round, Li
             if (fileId == null || !fileId.matches("[0-9a-f]{64}"))
                 throw new IllegalArgumentException("fileId invalido: " + fileId);
             if (size < 0 || blockCount < 0)
-                throw new IllegalArgumentException("Tamanioo o namero de bloques negativo");
+                throw new IllegalArgumentException("Tamaño o número de bloques negativo");
             if (name == null || name.isBlank() || name.contains("\n") || name.contains("\r"))
                 throw new IllegalArgumentException("Nombre de archivo invalido");
         }
@@ -130,7 +130,7 @@ public record Announcement(Type type, String peerId, int tcpPort, long round, Li
                 }
             }
         } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("Namero invalido: " + e.getMessage(), e);
+            throw new IllegalArgumentException("Número inválido: " + e.getMessage(), e);
         }
         return new Announcement(type, peerId, tcpPort, round, files);
     }

@@ -4,6 +4,7 @@ import common.Heartbeat;
 import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
+import java.net.SocketTimeoutException;
 import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -18,6 +19,7 @@ Lado del tracker del heartbeat:
 public final class HeartbeatServer implements AutoCloseable {
 
     private static final long CHECK_INTERVAL_MS = 5_000;
+    private static final int RECEIVE_TIMEOUT_MS = 1_000;
 
     private final int port;
     private final PeerRegistry registry;
@@ -38,6 +40,7 @@ public final class HeartbeatServer implements AutoCloseable {
 
     public void start() throws IOException {
         socket = new DatagramSocket(port);
+        socket.setSoTimeout(RECEIVE_TIMEOUT_MS);
         running = true;
         Thread receiver = new Thread(this::receiveLoop, "heartbeat-udp");
         receiver.setDaemon(true);
@@ -49,12 +52,21 @@ public final class HeartbeatServer implements AutoCloseable {
 
     private void receiveLoop() {
         byte[] buf = new byte[Heartbeat.MAX_DATAGRAM];
+        DatagramPacket p = new DatagramPacket(buf, buf.length);
         while (running) {
-            DatagramPacket p = new DatagramPacket(buf, buf.length);
+            p.setLength(buf.length);
             try {
                 socket.receive(p);
+            } catch (SocketTimeoutException e) {
+                continue;
             } catch (IOException e) {
-                if (running) events.accept("Error al recibir: " + e.getMessage());
+                if (!running) return;
+                events.accept("Error al recibir: " + e.getMessage());
+                try {
+                    Thread.sleep(200);
+                } catch (InterruptedException ie) {
+                    return;
+                }
                 continue;
             }
             String ip = p.getAddress().getHostAddress();
