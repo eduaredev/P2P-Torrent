@@ -49,6 +49,17 @@ public final class ParallelDownloader {
 
     private FileChannel channel;
 
+    public interface ProgressListener {
+        void onProgress(int done, int total);
+    }
+
+    private volatile ProgressListener progress = (done, total) -> { };
+
+    public ParallelDownloader onProgress(ProgressListener listener) {
+        if (listener != null) this.progress = listener;
+        return this;
+    }
+
     public ParallelDownloader(String fileId, List<Source> sources, Path downloadDir) {
         if (sources.isEmpty()) throw new IllegalArgumentException("No hay peers de donde descargar");
         this.fileId = fileId;
@@ -186,6 +197,7 @@ public final class ParallelDownloader {
             int count = done.cardinality();
             int n = manifest.blockCount();
             log(String.format("Bloque %d <- %s (%d/%d, %d%%)", index, w.source, count, n, count * 100 / n));
+            progress.onProgress(count, n);
             lock.notifyAll();
         }
     }

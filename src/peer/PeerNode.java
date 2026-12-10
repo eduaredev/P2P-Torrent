@@ -29,6 +29,7 @@ public class PeerNode {
     private static final long PURGE_INTERVAL_MS = 5_000;
 
     private final String peerId = UUID.randomUUID().toString();
+    private final int tcpPort;
     private final SharedLibrary library;
     private final PeerServer server;
     private final PeerDirectory directory = new PeerDirectory(MulticastService.PEER_TIMEOUT_MS);
@@ -50,12 +51,16 @@ public class PeerNode {
     private volatile List<FileEntry> lastListing = List.of();
 
     public PeerNode(Path sharedFolder, int tcpPort, int blockSize) throws IOException {
+        this(sharedFolder, tcpPort, blockSize, System.getProperty("tracker"));
+    }
+
+    public PeerNode(Path sharedFolder, int tcpPort, int blockSize, String trackerSpec) throws IOException {
+        this.tcpPort = tcpPort;
         this.library = new SharedLibrary(sharedFolder, blockSize);
         this.server = new PeerServer(library, tcpPort);
         this.multicast = MulticastService.active(peerId, tcpPort, library::announcedFiles, directory);
-        String trackerSpec = System.getProperty("tracker");
         this.heartbeat = trackerSpec == null || trackerSpec.isBlank()
-                ? null : HeartbeatSender.fromSpec(trackerSpec, peerId, tcpPort);
+                ? null : HeartbeatSender.fromSpec(trackerSpec.trim(), peerId, tcpPort);
         directory.onEvent(msg -> log(msg));
     }
 
@@ -84,6 +89,49 @@ public class PeerNode {
         } catch (IOException e) {
             log("No se pudo releer la carpeta: " + e.getMessage());
         }
+    }
+
+    public void refreshNow() throws IOException {
+        if (library.scan()) multicast.announceNow();
+    }
+
+    public Path download(String fileId, ParallelDownloader.ProgressListener listener) throws IOException {
+        List<ParallelDownloader.Source> sources = new ArrayList<>();
+        for (RemotePeer p : directory.peersWith(fileId))
+            sources.add(new ParallelDownloader.Source(p.address().getHostAddress(), p.tcpPort()));
+        if (sources.isEmpty()) throw new IOException("Ningún peer activo tiene ese archivo ahora mismo");
+        Path result = new ParallelDownloader(fileId, sources, library.folder()).onProgress(listener).download();
+        library.scan();
+        multicast.announceNow();
+        return result;
+    }
+
+    public String peerId() {
+        return peerId;
+    }
+
+    public int tcpPort() {
+        return tcpPort;
+    }
+
+    public SharedLibrary library() {
+        return library;
+    }
+
+    public PeerDirectory directory() {
+        return directory;
+    }
+
+    public String trackerTarget() {
+        return heartbeat == null ? null : heartbeat.target();
+    }
+
+    public boolean trackerReachable() {
+        return heartbeat != null && heartbeat.trackerReachable();
+    }
+
+    public long trackerLastAck() {
+        return heartbeat == null ? 0 : heartbeat.lastAckMillis();
     }
 
     // detener todo 

@@ -86,6 +86,17 @@ Sin multicast, con los peers a mano:
 Modos de prueba del servidor: `-Dcorrupt=0.3` (daña ~30 % de los bloques) y `-Ddelay=50`
 (espera 50 ms por bloque, para ver el reparto entre peers).
 
+### Interfaz grafica
+
+```
+java -cp out gui.PeerApp
+```
+
+Al abrir se elige la carpeta compartida, el puerto y, si se quiere, la IP del tracker. La ventana tiene
+cuatro secciones: Explorar la red (archivos de los demas peers y boton Descargar), Mis archivos,
+Peers conectados y Actividad (el detalle tecnico). Para probar varios peers en la misma PC basta con
+abrir la aplicacion varias veces: cada una propone su propio puerto y su propia carpeta en `compartidos/`.
+
 ## Integrantes
  
 - José Manuel Camacho Castelán
