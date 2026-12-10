@@ -33,6 +33,9 @@ public class PeerNode {
     private final PeerServer server;
     private final PeerDirectory directory = new PeerDirectory(MulticastService.PEER_TIMEOUT_MS);
     private final MulticastService multicast;
+
+    // latidos UDP al tracker; null si no se indico tracker (-Dtracker=host[:puerto])
+    private final HeartbeatSender heartbeat;
     private final ScheduledExecutorService maintenance = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "mantenimiento");
         t.setDaemon(true);
@@ -50,6 +53,9 @@ public class PeerNode {
         this.library = new SharedLibrary(sharedFolder, blockSize);
         this.server = new PeerServer(library, tcpPort);
         this.multicast = MulticastService.active(peerId, tcpPort, library::announcedFiles, directory);
+        String trackerSpec = System.getProperty("tracker");
+        this.heartbeat = trackerSpec == null || trackerSpec.isBlank()
+                ? null : HeartbeatSender.fromSpec(trackerSpec, peerId, tcpPort);
         directory.onEvent(msg -> log(msg));
     }
 
@@ -62,6 +68,8 @@ public class PeerNode {
         serverThread.start();
 
         multicast.start();
+        if (heartbeat != null) heartbeat.start();
+        else log("Sin tracker (usa -Dtracker=host[:puerto] para mandar latidos UDP)");
         log("Peer " + PeerDirectory.shortId(peerId) + " listo. Escribe 'ayuda' para ver los comandos.");
 
         maintenance.scheduleAtFixedRate(this::rescan, RESCAN_INTERVAL_MS, RESCAN_INTERVAL_MS, TimeUnit.MILLISECONDS);
@@ -82,6 +90,7 @@ public class PeerNode {
     public void stop() {
         maintenance.shutdownNow();
         downloads.shutdownNow();
+        if (heartbeat != null) heartbeat.close(); // manda BYE al tracker
         multicast.close();
         server.stop();
     }
@@ -102,6 +111,7 @@ public class PeerNode {
                 case "mios" -> listMine();
                 case "descargar", "get" -> download(arg);
                 case "anunciar" -> { multicast.announceNow(); log("Anuncio enviado"); }
+                case "tracker" -> trackerStatus();
                 case "esperar" -> sleepSeconds(arg);
                 case "salir", "exit", "quit" -> { return true; }
                 default -> log("Comando desconocido: " + cmd + " (escribe 'ayuda')");
@@ -119,7 +129,20 @@ public class PeerNode {
                   mios                archivos de mi carpeta compartida
                   descargar <n|id>    descarga el archivo n de la última lista (o por prefijo de fileId)
                   anunciar            manda ahora mismo el anuncio multicast
+                  tracker             estado de los latidos UDP al tracker
                   salir""");
+    }
+
+    // comando tracker
+    private void trackerStatus() {
+        if (heartbeat == null) {
+            log("Sin tracker configurado (arranca con -Dtracker=host[:puerto])");
+            return;
+        }
+        long ack = heartbeat.lastAckMillis();
+        log("Tracker " + heartbeat.target() + ": "
+                + (heartbeat.trackerReachable() ? "recibe los latidos" : "no responde")
+                + (ack > 0 ? ", última confirmación hace " + (System.currentTimeMillis() - ack) / 1000 + " s" : ""));
     }
 
     // comando listar archivos de la red

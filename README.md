@@ -39,6 +39,24 @@ Por ejemplo:
 Comandos de la consola: `archivos`, `peers`, `mios`, `descargar <n|fileId>`, `anunciar`, `salir`.
 Lo descargado se guarda en la carpeta compartida y se vuelve a anunciar, así el peer pasa a ser fuente.
 
+### Ejecucion con Tracker y heartbeat UDP
+
+```
+java -cp out tracker.Tracker [puertoUDP]                       (por defecto 5000)
+java "-Dtracker=<ipTracker>[:puerto]" -cp out peer.PeerNode <carpeta> <puertoTCP>
+```
+
+En PowerShell, cualquier `-D...` cuyo valor tenga puntos (una IP, `-Dcorrupt=0.3`) va entre comillas;
+si no, PowerShell lo parte en el punto y Java falla con `Could not find or load main class`.
+
+- El peer manda `HB <peerId> <puertoTCP>` por UDP cada 10 s y `BYE <peerId>` al cerrar bien.
+- El tracker responde `ACK`, así el peer avisa si el tracker deja de oírlo (comando `tracker` en el peer).
+- El tracker toma la IP del datagrama y marca CAÍDO a quien pase 30 s sin latir. Comando `peers`
+  en su consola para ver el estado. Por ahora el estado vive en memoria (`tracker.PeerRegistry`);
+  los puntos donde irá la base de datos están marcados con `BD:`.
+- Sin `-Dtracker` el peer funciona igual, solo con multicast.
+- En Windows hay que permitir a Java recibir UDP en el puerto del tracker.
+
 ### Descubrimiento por multicast
 
 - Grupo `239.255.42.99:4446`, TTL 1 (solo LAN). Se cambia con `-Dp2p.mcast.group`, `-Dp2p.mcast.port`,
